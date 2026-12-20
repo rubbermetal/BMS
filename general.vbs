@@ -17,10 +17,9 @@ Const MIX_OA_MAX = 90            ' static pressure ceiling, heating only
 Const MIX_RA_MAX = 90            ' most the RA closes, heating only
 Const MIX_FREE_OA_MAX = 100      ' OA ceiling, free cooling only
 Const MIX_FREE_RA_MIN = 35       ' least the RA closes, free cooling only
-' Hot day with the chiller off: hold the dampers back when outside air cannot cool.
-' Needs both: outside sensor above MIX_HOT_OAT and mixed air above MIX_HOT_MA.
-Const MIX_HOT_OAT = 72           ' outside sensor, deg F
-Const MIX_HOT_MA = 70            ' mixed air, deg F (each AHU by its own)
+' Hot day with the chiller off: hold the dampers back when outside air is not cooling,
+' judged by each AHU's mixed air against its own return air, not by the outside sensor.
+Const MIX_HOT_MARGIN = 4         ' mixed air must be at least this much cooler than return, deg F
 Const MIX_HOT_OA_MAX = 55        ' most the OA opens while holding back
 Const MIX_HOT_RA_MAX = 45        ' most the RA closes while holding back
 ' Damper timing and steps:
@@ -545,17 +544,19 @@ Function mixFreeNext(pos, ma, lo, hi)
 	End If
 	mixFreeNext = n
 End Function
-' Hot outside air: the sensor reads hot and mixed air is too warm for cool air to be
-' coming in. Sun on the sensor alone does not count, mixed air stays cool then.
-Function mixTooHot(ma, oat)
-	mixTooHot = False
-	If Not IsNumeric(oat) Then Exit Function
-	mixTooHot = (CDbl(oat) > MIX_HOT_OAT And ma > MIX_HOT_MA)
+' True when outside air is not cooling: mixed air is not enough below return air.
+' A failed return sensor counts as 70 F, the same as in humiditySp.
+Function mixTooHot(ma, raTempField)
+	Dim raTemp
+	raTemp = 0
+	If IsNumeric(raTempField.value) Then raTemp = CDbl(Abs(raTempField.value))
+	If raTemp < 55 Or raTemp > 90 Then raTemp = 70
+	mixTooHot = (ma > raTemp - MIX_HOT_MARGIN)
 End Function
 ' Free cooling: chase the mixed air target. Outside opens and return closes (% closed)
 ' together; raMax is the most the return may close at this outside temperature.
-' Hot outside air lowers both limits; dampers already past them walk back.
-Sub mixFreeControl(maField, oaMode, oaCtl, raMode, raCtl, raMax, lastMove)
+' If outside air is not cooling both limits drop; dampers already past them walk back.
+Sub mixFreeControl(maField, raTempField, oaMode, oaCtl, raMode, raCtl, raMax, lastMove)
 	Dim oa, ra, ma, oaLimit, raLimit, nextOa, nextRa
 	If Not (IsNumeric(maField.value) And IsNumeric(oaCtl.value) And IsNumeric(raCtl.value)) Then Exit Sub
 	If Not mixWaitDone(lastMove) Then Exit Sub
@@ -564,7 +565,7 @@ Sub mixFreeControl(maField, oaMode, oaCtl, raMode, raCtl, raMax, lastMove)
 	ma = CDbl(maField.value)
 	oaLimit = MIX_FREE_OA_MAX
 	raLimit = raMax
-	If mixTooHot(ma, outsideTemp.value) Then
+	If mixTooHot(ma, raTempField) Then
 		oaLimit = MIX_HOT_OA_MAX
 		raLimit = MIX_HOT_RA_MAX
 	End If
@@ -577,8 +578,8 @@ End Sub
 ' Free cooling: same as ScenarioA, but mixed air control owns the dampers.
 ' raDamper1/raDamper2 are the return damper closing limits from condE/condG.
 Sub ScenarioFree(raDamper1,raDamper2,oaDamper1,oaDamper2,blowerControl1,blowerControl2,hv4Damper,rhSp1,rhSp2,clgSp1,clgSp2,htgSp1,htgSp2,nosp)
-	mixFreeControl ahu1MAa, ahu1OAdamperMode, ahu1OAdamper, ahu1RAdamperMode, ahu1RAdamper, raDamper1, lastMixMove1
-	mixFreeControl ahu2MAa, ahu2OAdamperMode, ahu2OAdamper, ahu2RAdamperMode, ahu2RAdamper, raDamper2, lastMixMove2
+	mixFreeControl ahu1MAa, ahu1RAtemp, ahu1OAdamperMode, ahu1OAdamper, ahu1RAdamperMode, ahu1RAdamper, raDamper1, lastMixMove1
+	mixFreeControl ahu2MAa, ahu2RAtemp, ahu2OAdamperMode, ahu2OAdamper, ahu2RAdamperMode, ahu2RAdamper, raDamper2, lastMixMove2
 	If nosp = True Then
 		changeControl ahu1BlowerMode, ahu1BlowerControl, blowerControl1, "manual"
 		changeControl ahu2BlowerMode, ahu2BlowerControl, blowerControl2, "manual"
