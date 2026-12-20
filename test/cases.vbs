@@ -36,6 +36,10 @@ check "the fast-close limit (MIX_LOW_MA) is below the cold-weather target and it
 check "the OA floor is never under 35 % (the building goes negative)", MIX_OA_MIN >= 35
 check "the OA ceilings are between the floor and 100 %", MIX_OA_MAX > MIX_OA_MIN And MIX_OA_MAX <= 100 And MIX_FREE_OA_MAX > MIX_OA_MIN And MIX_FREE_OA_MAX <= 100
 check "the targets are between 35 and 60 F", MIX_TARGET_HEAT_COLD >= 35 And MIX_TARGET_HEAT <= 60 And MIX_TARGET_FREE >= 35 And MIX_TARGET_FREE <= 60
+check "the hot-day mixed air limit is above the free cooling target and its deadband", MIX_HOT_MA > MIX_TARGET_FREE + MIX_DEADBAND
+check "the hot-day OA limit is between the floor and the free cooling ceiling", MIX_HOT_OA_MAX >= MIX_OA_MIN And MIX_HOT_OA_MAX <= MIX_FREE_OA_MAX
+check "the hot-day RA limit is between the least and the most the RA closes", MIX_HOT_RA_MAX >= MIX_FREE_RA_MIN And MIX_HOT_RA_MAX <= 95
+check "the hot-day sensor limit is in the free cooling range", MIX_HOT_OAT > 50
 
 section "heating target follows the outside temp"
 checkEq "just below the split", mixHeatTarget(MIX_COLD_BELOW - 0.1), MIX_TARGET_HEAT_COLD
@@ -198,6 +202,47 @@ checkLimits "free cooling over 55 F, warm mixed air", 60, 65, MIX_FREE_OA_MAX, 9
 checkLimits "free cooling over 72 F, warm mixed air", 78, 65, MIX_FREE_OA_MAX, 95
 checkLimits "free cooling, cold mixed air", 60, 40, MIX_OA_MIN, MIX_FREE_RA_MIN
 
+section "hot day, chiller off: the dampers hold back"
+' One pass from a starting position; both AHUs see the same mixed air.
+Sub hotPass(oat, ma, oa, ra)
+	pgReset
+	pgDampers oa, ra
+	pgSet oat, ma, False
+	outsideTemp_OnUpdate
+End Sub
+Sub checkDampers(what, oa, ra)
+	checkBoth what & ": OA", ahu1OAdamper, ahu2OAdamper, oa
+	checkBoth what & ": RA", ahu1RAdamper, ahu2RAdamper, ra
+End Sub
+Dim hOa, hRa
+hOa = MIX_HOT_OA_MAX : hRa = MIX_HOT_RA_MAX
+hotPass MIX_HOT_OAT + 10, MIX_HOT_MA + 5, hOa, hRa
+checkDampers "at the hot-day limits they stay", hOa, hRa
+checkEq "label", dataWindow.value, "Free Cooling Mode"
+hotPass MIX_HOT_OAT + 10, MIX_HOT_MA + 5, hOa + 10, hRa + 10
+checkDampers "past the limits they walk back one step", hOa + 10 - MIX_STEP, hRa + 10 - MIX_STEP
+hotPass MIX_HOT_OAT + 10, MIX_HOT_MA + 5, hOa - 1, hRa - 1
+checkDampers "just under the limits they stop at the limits", hOa, hRa
+hotPass MIX_HOT_OAT, MIX_HOT_MA + 5, hOa, hRa
+checkDampers "sensor exactly at its limit: not a hot day", hOa + MIX_STEP, hRa + MIX_STEP
+hotPass MIX_HOT_OAT + 0.1, MIX_HOT_MA + 0.1, hOa, hRa
+checkDampers "both just over: holds", hOa, hRa
+hotPass MIX_HOT_OAT + 20, MIX_HOT_MA, hOa, hRa
+checkDampers "mixed air exactly at its limit: keeps cooling", hOa + MIX_STEP, hRa + MIX_STEP
+pgWaitOver : pgSet MIX_HOT_OAT + 20, MIX_HOT_MA + 2, False : outsideTemp_OnUpdate
+checkDampers "then mixed air goes over: steps back", hOa, hRa
+pgWaitOver : pgSet MIX_HOT_OAT + 20, MIX_HOT_MA - 2, False : outsideTemp_OnUpdate
+checkDampers "mixed air cool again: opens again", hOa + MIX_STEP, hRa + MIX_STEP
+pgReset : pgSet MIX_HOT_OAT + 10, 60, False
+pgMixed MIX_HOT_MA + 3, MIX_HOT_MA - 3
+ahu1DA.value = 75 : ahu2DA.value = 75
+pgDampers hOa, hRa
+outsideTemp_OnUpdate
+checkEq "only the AHU with warm mixed air holds back, AHU-1", pgOut(ahu1OAdamper), hOa
+checkEq "only the AHU with warm mixed air holds back, AHU-2", pgOut(ahu2OAdamper), hOa + MIX_STEP
+check "an unreadable outside temp is not a hot day", Not mixTooHot(90, "-----")
+checkLimits "hot day, 120 moves", MIX_HOT_OAT + 13, MIX_HOT_MA + 8, MIX_HOT_OA_MAX, MIX_HOT_RA_MAX
+
 section "a dead mixed air sensor moves nothing"
 pgReset : pgSet 25, 60, False
 ahu1MAa.value = "-----"
@@ -206,12 +251,14 @@ checkEq "heating", pgOut(ahu1OAdamper), 60
 mixFreeControl ahu1MAa, ahu1OAdamperMode, ahu1OAdamper, ahu1RAdamperMode, ahu1RAdamper, 95, lastMixMove1
 checkEq "free cooling", pgOut(ahu1OAdamper), 60
 
-' A simple building: 70 F return air, mixed with outside air in proportion to the dampers.
+' A simple building: return air at simReturn, mixed with outside air in proportion to the dampers.
+Dim simReturn
+simReturn = 70
 Function simMixed(realOat)
 	Dim oa, raOpen
 	oa = pgOut(ahu1OAdamper)
 	raOpen = 100 - pgOut(ahu1RAdamper)
-	simMixed = Round(70 - (oa / (oa + raOpen)) * (70 - realOat), 1)
+	simMixed = Round(simReturn - (oa / (oa + raOpen)) * (simReturn - realOat), 1)
 End Function
 ' Runs it for a number of damper moves; cMoves counts OA moves in the last 20.
 Sub simRun(realOat, sensor, passes)
@@ -245,6 +292,29 @@ checkSettled "sun on the sensor: 76 F shown, really 38 F", 38, MIX_TARGET_FREE
 checkEq "sun on the sensor: label", dataWindow.value, "Free Cooling Mode"
 simRun 38, 38, 150
 checkSettled "the sun goes down again", 38, MIX_TARGET_HEAT
+
+simReturn = 74
+pgReset : simRun 85, 88, 150
+checkDampers "a real 85 F day, chiller off", MIX_HOT_OA_MAX, MIX_HOT_RA_MAX
+checkEq "a real 85 F day: not hunting, moves", cMoves, 0
+pgReset : simRun 60, 64, 150
+checkDampers "a 60 F morning, wide open", MIX_FREE_OA_MAX, 95
+simRun 90, 93, 150
+checkDampers "it warms up to 90 F: they walk back", MIX_HOT_OA_MAX, MIX_HOT_RA_MAX
+simRun 60, 64, 150
+checkDampers "it cools off again: wide open again", MIX_FREE_OA_MAX, 95
+pgReset : simRun 60, 86, 150
+checkDampers "sun on the sensor, 86 F shown, really 60 F: free cooling is not held back", MIX_FREE_OA_MAX, 95
+cT = 0
+For cOat = 40 To 100
+	For Each cN In Array(71, 74, 77)
+		simReturn = cN
+		pgReset : simRun cOat, 88, 90
+		If cMoves = 0 Then cT = cT + 1 Else check "sensor at 88 F, really " & cOat & " F, return " & cN & " F: hunting", False
+	Next
+Next
+checkEq "outside and return temps that settle without hunting", cT, 183
+simReturn = 70
 
 section "OnLoad does the same as OnUpdate, with no script error at any temp"
 cT = 0

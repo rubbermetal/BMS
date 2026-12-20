@@ -11,12 +11,19 @@ Const MIX_TARGET_HEAT_COLD = 42  ' heat side, outside temp colder than MIX_COLD_
 Const MIX_COLD_BELOW = 30        ' outside temp where the heat side changes target
 Const MIX_TARGET_FREE = 50       ' free cooling
 Const MIX_DEADBAND = 1           ' no damper move while mixed air is this close to the target
-' Damper limits and speed:
+' Damper limits:
 Const MIX_OA_MIN = 35            ' static pressure floor
 Const MIX_OA_MAX = 90            ' static pressure ceiling, heating only
 Const MIX_RA_MAX = 90            ' most the RA closes, heating only
 Const MIX_FREE_OA_MAX = 100      ' OA ceiling, free cooling only
 Const MIX_FREE_RA_MIN = 35       ' least the RA closes, free cooling only
+' Hot day with the chiller off: hold the dampers back when outside air cannot cool.
+' Needs both: outside sensor above MIX_HOT_OAT and mixed air above MIX_HOT_MA.
+Const MIX_HOT_OAT = 72           ' outside sensor, deg F
+Const MIX_HOT_MA = 70            ' mixed air, deg F (each AHU by its own)
+Const MIX_HOT_OA_MAX = 55        ' most the OA opens while holding back
+Const MIX_HOT_RA_MAX = 45        ' most the RA closes while holding back
+' Damper timing and steps:
 Const MIX_WAIT_SEC = 60          ' time for mixed air to respond
 Const MIX_COLD_OAT = 32          ' at or below this outside temp, OA opens by MIX_STEP_SLOW
 Const MIX_LOW_MA = 40            ' below this mixed air temp, OA closes by MIX_STEP_FAST
@@ -538,17 +545,31 @@ Function mixFreeNext(pos, ma, lo, hi)
 	End If
 	mixFreeNext = n
 End Function
+' Hot outside air: the sensor reads hot and mixed air is too warm for cool air to be
+' coming in. Sun on the sensor alone does not count, mixed air stays cool then.
+Function mixTooHot(ma, oat)
+	mixTooHot = False
+	If Not IsNumeric(oat) Then Exit Function
+	mixTooHot = (CDbl(oat) > MIX_HOT_OAT And ma > MIX_HOT_MA)
+End Function
 ' Free cooling: chase the mixed air target. Outside opens and return closes (% closed)
 ' together; raMax is the most the return may close at this outside temperature.
+' Hot outside air lowers both limits; dampers already past them walk back.
 Sub mixFreeControl(maField, oaMode, oaCtl, raMode, raCtl, raMax, lastMove)
-	Dim oa, ra, ma, nextOa, nextRa
+	Dim oa, ra, ma, oaLimit, raLimit, nextOa, nextRa
 	If Not (IsNumeric(maField.value) And IsNumeric(oaCtl.value) And IsNumeric(raCtl.value)) Then Exit Sub
 	If Not mixWaitDone(lastMove) Then Exit Sub
 	oa = CDbl(oaCtl.value)
 	ra = CDbl(raCtl.value)
 	ma = CDbl(maField.value)
-	nextOa = mixFreeNext(oa, ma, MIX_OA_MIN, MIX_FREE_OA_MAX)
-	nextRa = mixFreeNext(ra, ma, MIX_FREE_RA_MIN, raMax)
+	oaLimit = MIX_FREE_OA_MAX
+	raLimit = raMax
+	If mixTooHot(ma, outsideTemp.value) Then
+		oaLimit = MIX_HOT_OA_MAX
+		raLimit = MIX_HOT_RA_MAX
+	End If
+	nextOa = mixFreeNext(oa, ma, MIX_OA_MIN, oaLimit)
+	nextRa = mixFreeNext(ra, ma, MIX_FREE_RA_MIN, raLimit)
 	changeControl oaMode, oaCtl, nextOa, "manual"
 	changeControl raMode, raCtl, nextRa, "manual"
 	If nextOa <> oa Or nextRa <> ra Then lastMove = Timer
