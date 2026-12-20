@@ -3,20 +3,26 @@ Class ControlField
 End Class
 
 Dim control, status, steamPressure
-' Heat-side mixed air damper control (tune here)
-Const MIX_TARGET = 42
-Const MIX_DEADBAND = 1
-Const MIX_OA_MIN = 35       ' static pressure floor
-Const MIX_OA_MAX = 90       ' static pressure ceiling, heating only
-Const MIX_RA_MAX = 90       ' RA is % closed: 0 = fully open
-Const MIX_WAIT_SEC = 60     ' time for mixed air to respond
-Const MIX_COLD_OAT = 32
-Const MIX_LOW_MA = 40
+' Mixed air damper control (tune here)
+' OA = outside damper, % open. RA = return damper, % closed (0 = fully open).
+' Mixed air targets, deg F:
+Const MIX_TARGET_HEAT = 45       ' heat side, outside temp at MIX_COLD_BELOW or warmer
+Const MIX_TARGET_HEAT_COLD = 42  ' heat side, outside temp colder than MIX_COLD_BELOW
+Const MIX_COLD_BELOW = 30        ' outside temp where the heat side changes target
+Const MIX_TARGET_FREE = 50       ' free cooling
+Const MIX_DEADBAND = 1           ' no damper move while mixed air is this close to the target
+' Damper limits and speed:
+Const MIX_OA_MIN = 35            ' static pressure floor
+Const MIX_OA_MAX = 90            ' static pressure ceiling, heating only
+Const MIX_RA_MAX = 90            ' most the RA closes, heating only
+Const MIX_FREE_OA_MAX = 100      ' OA ceiling, free cooling only
+Const MIX_FREE_RA_MIN = 35       ' least the RA closes, free cooling only
+Const MIX_WAIT_SEC = 60          ' time for mixed air to respond
+Const MIX_COLD_OAT = 32          ' at or below this outside temp, OA opens by MIX_STEP_SLOW
+Const MIX_LOW_MA = 40            ' below this mixed air temp, OA closes by MIX_STEP_FAST
 Const MIX_STEP_SLOW = 1
 Const MIX_STEP = 2
 Const MIX_STEP_FAST = 5
-Const MIX_FREE_OA_MAX = 100   ' free cooling only
-Const MIX_FREE_RA_MIN = 35
 ' Heat-side humidity (tune here)
 Const RH_DEW_POINT = 40      ' dew point target, deg F
 Const RH_MIN_CHANGE = 1      ' ignore setpoint changes smaller than this, % RH
@@ -390,43 +396,41 @@ Sub applyCoolingRow(r)
 	dataWindow.value = coolingLabel()
 	ScenarioA r(1), r(1), r(2), r(2), r(3), r(3), hv4, r(5), r(5), sp, sp, sp, sp, True
 End Sub
-' Cooling schedule dispatch. Returns True if a row was applied; returns
-' False ONLY for a chiller-OFF sub-72 band, so the caller runs free cooling.
+' Cooling schedule dispatch. Returns True if a row was applied. With the chiller
+' OFF it always returns False, at any outside temp, so the caller holds mixed air.
 ' Row cols: lowBound, RAclosed, OAopen, fan, hv4 (-1 = condD rule:
-' 50 if OAT>alphanum3 else 100), rhSp, dischHi, dischLo, chillerOnly,
+' 50 if OAT>alphanum3 else 100), rhSp, dischHi, dischLo,
 ' inclLowEdge (True = temp >= lowBound, False = temp > lowBound).
 Function dispatchCooling(oat)
 	Dim clgSched(15), i, r, reached
 	dispatchCooling = False
+	If chillerStatus.value <> "ON" Then Exit Function
 	If Not IsNumeric(oat) Then Exit Function
 	oat = CDbl(oat)
-	clgSched(0)  = Array(92, 40, 45, 98,  50, 55, 55, 55, False, True)
-	clgSched(1)  = Array(91, 41, 46, 98,  50, 55, 55, 55, False, True)
-	clgSched(2)  = Array(90, 42, 47, 98,  50, 55, 55, 55, False, True)
-	clgSched(3)  = Array(89, 43, 48, 98,  50, 55, 55, 55, False, True)
-	clgSched(4)  = Array(88, 44, 49, 98,  50, 55, 55, 55, False, True)
-	clgSched(5)  = Array(87, 45, 50, 98,  50, 55, 55, 55, False, True)
-	clgSched(6)  = Array(86, 44, 51, 98,  50, 55, 55, 55, False, True)
-	clgSched(7)  = Array(85, 43, 52, 98,  50, 55, 55, 55, False, True)
-	clgSched(8)  = Array(84, 42, 53, 98,  50, 55, 55, 55, False, True)
-	clgSched(9)  = Array(83, 41, 54, 98,  50, 55, 55, 55, False, True)
-	clgSched(10) = Array(80, 40, 55, 98,  50, 55, 55, 55, False, True)
-	clgSched(11) = Array(72, 45, 55, 98,  -1, 55, 55, 55, False, False)
-	clgSched(12) = Array(62, 50, 50, 98, 100, 55, 55, 53, True,  False)
-	clgSched(13) = Array(55, 45, 45, 98, 100, 55, 53, 50, True,  False)
-	clgSched(14) = Array(50, 40, 40, 98,  50, 50, 55, 50, True,  False)
-	clgSched(15) = Array(45, 40, 40, 95,  50, 50, 55, 50, True,  True)
+	clgSched(0)  = Array(92, 40, 45, 98,  50, 55, 55, 55, True)
+	clgSched(1)  = Array(91, 41, 46, 98,  50, 55, 55, 55, True)
+	clgSched(2)  = Array(90, 42, 47, 98,  50, 55, 55, 55, True)
+	clgSched(3)  = Array(89, 43, 48, 98,  50, 55, 55, 55, True)
+	clgSched(4)  = Array(88, 44, 49, 98,  50, 55, 55, 55, True)
+	clgSched(5)  = Array(87, 45, 50, 98,  50, 55, 55, 55, True)
+	clgSched(6)  = Array(86, 44, 51, 98,  50, 55, 55, 55, True)
+	clgSched(7)  = Array(85, 43, 52, 98,  50, 55, 55, 55, True)
+	clgSched(8)  = Array(84, 42, 53, 98,  50, 55, 55, 55, True)
+	clgSched(9)  = Array(83, 41, 54, 98,  50, 55, 55, 55, True)
+	clgSched(10) = Array(80, 40, 55, 98,  50, 55, 55, 55, True)
+	clgSched(11) = Array(72, 45, 55, 98,  -1, 55, 55, 55, False)
+	clgSched(12) = Array(62, 50, 50, 98, 100, 55, 55, 53, False)
+	clgSched(13) = Array(55, 45, 45, 98, 100, 55, 53, 50, False)
+	clgSched(14) = Array(50, 40, 40, 98,  50, 50, 55, 50, False)
+	clgSched(15) = Array(45, 40, 40, 95,  50, 50, 55, 50, True)
 	For i = 0 To UBound(clgSched)
 		r = clgSched(i)
-		If r(9) Then
+		If r(8) Then
 			reached = (oat >= r(0))
 		Else
 			reached = (oat > r(0))
 		End If
 		If reached Then
-			If r(8) And chillerStatus.value <> "ON" Then
-				Exit Function
-			End If
 			applyCoolingRow r
 			dispatchCooling = True
 			Exit Function
@@ -443,9 +447,18 @@ Function mixWaitDone(lastMove)
 	If elapsed < 0 Then elapsed = elapsed + 86400   ' midnight rollover
 	mixWaitDone = (elapsed >= MIX_WAIT_SEC)
 End Function
+' Heat side mixed air target for this outside temp.
+Function mixHeatTarget(oat)
+	If oat < MIX_COLD_BELOW Then
+		mixHeatTarget = MIX_TARGET_HEAT_COLD
+	Else
+		mixHeatTarget = MIX_TARGET_HEAT
+	End If
+End Function
 ' Next outside damper position: one step only, never a jump.
 Function mixNextOa(oa, ma, oat)
-	Dim closeStep, openStep, n
+	Dim closeStep, openStep, n, target
+	target = mixHeatTarget(oat)
 	If ma < MIX_LOW_MA Then closeStep = MIX_STEP_FAST Else closeStep = MIX_STEP
 	If oat <= MIX_COLD_OAT Then openStep = MIX_STEP_SLOW Else openStep = MIX_STEP
 
@@ -457,9 +470,9 @@ Function mixNextOa(oa, ma, oat)
 		If n > MIX_OA_MIN Then n = MIX_OA_MIN
 	Else
 		n = oa
-		If ma > MIX_TARGET + MIX_DEADBAND Then
+		If ma > target + MIX_DEADBAND Then
 			n = oa + openStep
-		ElseIf ma < MIX_TARGET - MIX_DEADBAND Then
+		ElseIf ma < target - MIX_DEADBAND Then
 			n = oa - closeStep
 		End If
 		If n > MIX_OA_MAX Then n = MIX_OA_MAX
@@ -516,10 +529,10 @@ Function mixFreeNext(pos, ma, lo, hi)
 	ElseIf pos < lo Then
 		n = pos + MIX_STEP
 		If n > lo Then n = lo
-	ElseIf ma > MIX_TARGET + MIX_DEADBAND Then
+	ElseIf ma > MIX_TARGET_FREE + MIX_DEADBAND Then
 		n = pos + MIX_STEP
 		If n > hi Then n = hi
-	ElseIf ma < MIX_TARGET - MIX_DEADBAND Then
+	ElseIf ma < MIX_TARGET_FREE - MIX_DEADBAND Then
 		n = pos - MIX_STEP
 		If n < lo Then n = lo
 	End If
