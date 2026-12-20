@@ -3,35 +3,42 @@ Class ControlField
 End Class
 
 Dim control, status, steamPressure
-' Mixed air damper control (tune here)
+' ===== Mixed air damper control (tune here) =====
 ' OA = outside damper, % open. RA = return damper, % closed (0 = fully open).
-' Mixed air targets, deg F:
-Const MIX_TARGET_HEAT = 45       ' heat side, outside temp at MIX_COLD_BELOW or warmer
-Const MIX_TARGET_HEAT_COLD = 42  ' heat side, outside temp colder than MIX_COLD_BELOW
-Const MIX_COLD_BELOW = 30        ' outside temp where the heat side changes target
-Const MIX_TARGET_FREE = 50       ' free cooling
-Const MIX_DEADBAND = 1           ' no damper move while mixed air is this close to the target
-' Damper limits:
-Const MIX_OA_MIN = 35            ' static pressure floor
-Const MIX_OA_MAX = 90            ' static pressure ceiling, heating only
-Const MIX_RA_MAX = 90            ' most the RA closes, heating only
-Const MIX_FREE_OA_MAX = 100      ' OA ceiling, free cooling only
-Const MIX_FREE_RA_MIN = 35       ' least the RA closes, free cooling only
-' Hot day with the chiller off: hold the dampers back when outside air is not cooling,
-' judged by each AHU's mixed air against its own return air, not by the outside sensor.
-Const MIX_HOT_MARGIN = 4         ' mixed air must be at least this much cooler than return, deg F
+' Temperatures are deg F. Mixed air is the corrected reading (ahu1MAa / ahu2MAa).
+
+' Mixed air targets: the dampers move to bring mixed air to these.
+Const MIX_TARGET_HEAT = 45       ' heating, when it is MIX_COLD_BELOW or warmer outside
+Const MIX_TARGET_HEAT_COLD = 42  ' heating, when it is colder than MIX_COLD_BELOW outside
+Const MIX_COLD_BELOW = 30        ' outside temp that switches between the two heating targets
+Const MIX_TARGET_FREE = 50       ' free cooling (above 50 outside with the chiller off)
+Const MIX_DEADBAND = 1           ' dampers rest while mixed air is within this many degrees of the target
+
+' Damper limits: how far the dampers may travel.
+Const MIX_OA_MIN = 35            ' least the OA opens, always. Below this the building goes negative
+Const MIX_OA_MAX = 90            ' most the OA opens in heating (keeps building static down)
+Const MIX_RA_MAX = 90            ' most the RA closes in heating
+Const MIX_FREE_OA_MAX = 100      ' most the OA opens in free cooling
+Const MIX_FREE_RA_MIN = 35       ' least the RA closes in free cooling (condE and condG set the most)
+
+' Hot day, chiller off: free cooling only. If outside air is not cooling the building,
+' hold the dampers back. Each AHU compares its mixed air with its own return air, so sun
+' on the outside sensor does not matter.
+Const MIX_HOT_MARGIN = 4         ' hold back unless mixed air is at least this many degrees below return air
 Const MIX_HOT_OA_MAX = 55        ' most the OA opens while holding back
 Const MIX_HOT_RA_MAX = 45        ' most the RA closes while holding back
-' Damper timing and steps:
-Const MIX_WAIT_SEC = 60          ' time for mixed air to respond
-Const MIX_COLD_OAT = 32          ' at or below this outside temp, OA opens by MIX_STEP_SLOW
-Const MIX_LOW_MA = 40            ' below this mixed air temp, OA closes by MIX_STEP_FAST
-Const MIX_STEP_SLOW = 1
-Const MIX_STEP = 2
-Const MIX_STEP_FAST = 5
-' Heat-side humidity (tune here)
-Const RH_DEW_POINT = 40      ' dew point target, deg F
-Const RH_MIN_CHANGE = 1      ' ignore setpoint changes smaller than this, % RH
+
+' Damper speed: how often and how far the dampers move.
+Const MIX_WAIT_SEC = 60          ' seconds between moves, so mixed air can respond
+Const MIX_STEP = 2               ' normal move, %
+Const MIX_STEP_SLOW = 1          ' smaller OA opening move in cold weather, % (heating)
+Const MIX_COLD_OAT = 32          ' use MIX_STEP_SLOW at or below this outside temp (heating)
+Const MIX_STEP_FAST = 5          ' bigger OA closing move when mixed air is too cold, % (heating). Also the most the RA moves at once
+Const MIX_LOW_MA = 40            ' use MIX_STEP_FAST to close the OA below this mixed air temp (heating)
+
+' ===== Heating humidity (tune here) =====
+Const RH_DEW_POINT = 40          ' dew point to hold, deg F. Each AHU's RH setpoint is worked out from this and its return temp
+Const RH_MIN_CHANGE = 1          ' leave the RH setpoint alone until it would change by this much, % RH
 Dim lastMixMove1, lastMixMove2
 steamPressure = alphanum11.value - 1
 
